@@ -5,9 +5,9 @@ A Svelte component to crop images with easy interactions
 This is a rewrite of `react-easy-crop` (https://github.com/valentinh/react-easy-crop).
 
 
-> ℹ️ The minimum supported Svelte version is v5. If you are still on an older version, you need to use the 3.x.x versions of `svelte-crop`
+> ℹ️ Requires Svelte 5.29 or later.
 
-[![npm version][version-badge]][package] [![Monthly downloads][downloads-badge]][npmstats] [![gzip size][gzip-badge]][package] [![License: GLWTS][license-badge]][license] [![PRs welcome][prs-badge]][prs]
+[![npm version][version-badge]][package] [![Monthly downloads][downloads-badge]][npmstats] [![License: GLWTS][license-badge]][license] [![PRs welcome][prs-badge]][prs]
 
 ![svelte-crop Demo](https://user-images.githubusercontent.com/2678610/41561426-365e7a44-734a-11e8-8e0e-1c04251f53e4.gif)
 
@@ -79,17 +79,17 @@ npm install svelte-crop --save
 | `minZoom`          | number                              |          | Minimum zoom of the media. Defaults to 1.                                                                                                                                                                                                                                                                   |
 | `maxZoom`          | number                              |          | Maximum zoom of the media. Defaults to 3.                                                                                                                                                                                                                                                                   |
 | `cropShape`        | 'rect' \| 'round'                   |          | Shape of the crop area. Defaults to 'rect'.                                                                                                                                                                                                                                                                 |
-| `objectFit`        | 'contain' \| 'cover' \| 'horizontal-cover' \| 'vertical-cover' |       | How the media is fitted inside the cropper. `contain` keeps it fully visible. `horizontal-cover` fills the cropper width, `vertical-cover` fills its height, and `cover` picks whichever keeps the media fully visible. Defaults to `contain`. |
+| `objectFit`        | 'contain' \| 'cover' \| 'horizontal-cover' \| 'vertical-cover' |       | How the media is fitted inside the cropper. `contain` keeps it fully visible. `horizontal-cover` fills the cropper width, `vertical-cover` fills its height, and `cover` picks whichever fills the whole cropper, letting the media overflow. Defaults to `contain`. |
 | `cropSize`         | `{ width: number, height: number }` |          | Size of the crop area (in pixels). If you don't provide it, it is computed from `aspect`, the media, and its rotation.                                                                                                                                        |
 | `roundCropAreaPixels` | boolean                          |          | Whether to round the crop area dimensions to integer pixels. Defaults to `false`.                                                                                                                                                                                                                             |
-| `mediaProps`       | object                              |          | Attributes spread onto the media element (`<img>` or `<video>`), e.g. `loading`, `draggable`, `referrerPolicy`. Internal handlers, classes, and styles always win on conflict.                                                                                                                                   |
+| `mediaProps`       | object                              |          | Attributes spread onto the media element (`<img>` or `<video>`), e.g. `loading`, `draggable`, `referrerpolicy`. The internal source, handlers, and transform always win on conflict; classes are merged.                                                                                                                                   |
 | `classes`          | `{ containerClassName?, mediaClassName?, cropAreaClassName? }` | | CSS classes merged onto the cropper container, the media, and the crop area.                                                                                                                                                                                                                  |
 | `showGrid`         | boolean                             |          | Whether to show or not the grid (third-lines). Defaults to `true`.                                                                                                                                                                                                                                          |
 | `zoomSpeed`        | number                              |          | Multiplies the value by which the zoom changes. Defaults to 1.                                                                                                                                                                                                                                              |
 | `zoomWithScroll`   | boolean                             |          | Whether the mouse wheel zooms the media. Defaults to `true`. Set to `false` to let the wheel scroll the page over the cropper.                                                                                                                                                                               |
 | `crossOrigin`      | string                              |          | Allows setting the crossOrigin attribute on the image or video.                                                                                                                                                                                                                                             |
-| `restrictPosition` | boolean                             |          | Whether the position of the media should be restricted to the boundaries of the cropper.                                                                                                                                                                                                                   |
-| `oncropcomplete`   | function(details)                    |          | Called when media loads and after an interaction settles. Use this callback to save the cropped area.                                                                                                                                                                                                        |
+| `restrictPosition` | boolean                             |          | Whether the position of the media should be restricted to the boundaries of the cropper. Defaults to `true`.                                                                                                                                                                                                                   |
+| `oncropcomplete`   | function(details)                    |          | Called when media loads, after an interaction settles, and after `aspect` or `cropSize` changes. Changing `zoom` or `rotation` from outside, such as with a slider, only calls `oncropareachange`. Use this callback to save the cropped area.                                                                                                                                                                                                        |
 | `oncropareachange` | function(details)                    |          | Called whenever crop, zoom, rotation, or media dimensions change. It has the same `{ percent, pixels }` payload as `oncropcomplete`.                                                                                                                                                                         |
 | `onMediaLoaded`    | function(mediaSize)                  |          | Called once per media source after it loads and its rendered size is measured. `mediaSize` is `{ width, height, naturalWidth, naturalHeight }` where `width`/`height` are the rendered (object-fit dependent) bounds and `natural*` the source pixels. Useful for a custom zoom or crop strategy based on media size. |
 
@@ -129,6 +129,30 @@ zoom = restored.zoom
 
 The pixel helper uses `croppedAreaPixels` instead. The helpers default to rotation 0 and zoom limits 1–3. They reject non-finite values, non-positive dimensions, and invalid zoom limits with `RangeError`.
 
+## Styling
+
+Pass class names with `classes`, then target them with `:global(...)`. Keep a parent selector in front so your rules override the built-in styles.
+
+```svelte
+<div class="crop-wrap">
+  <Cropper {image} bind:crop bind:zoom classes={{ cropAreaClassName: 'my-crop' }} />
+</div>
+
+<style>
+  .crop-wrap {
+    position: relative;
+    height: 400px;
+  }
+
+  .crop-wrap :global(.my-crop) {
+    border: 2px solid hotpink;
+    color: rgb(0 0 0 / 0.7); /* overlay outside the crop area */
+  }
+</style>
+```
+
+Avoid setting `width`, `height`, or `transform` on the crop area or media. The cropper calculates them, and overriding them makes the display differ from the reported crop.
+
 ## Callbacks
 
 ### oncropareachange
@@ -156,12 +180,12 @@ Use this callback for a live preview of the crop coordinates. Keep `oncropcomple
 />
 ```
 
-The `detail` property is an object with 2 values:
+The callback receives an object with 2 values:
 
 1. `percent`: coordinates and dimensions of the cropped area in percentage of the image dimension
 1. `pixels`: coordinates and dimensions of the cropped area in pixels.
 
-Both arguments have the following shape:
+Both values have the following shape:
 
 ```js
 const area = {
@@ -193,18 +217,17 @@ bun install
 bun run dev
 ```
 
-Open `http://localhost:3000` to use the demo. Install the Playwright browser once with `bunx playwright install chromium`, then run browser tests with `bun run e2e`. Run `bun run unit` for helper tests, `bun run lint` for ESLint and dprint, and `bun run check` for Svelte and TypeScript diagnostics.
+Open `http://localhost:5173` to use the demo. Install the Playwright browser once with `bunx playwright install chromium`, then run browser tests with `bun run e2e`. Run `bun run unit` for helper tests, `bun run lint` for ESLint and dprint, and `bun run check` for Svelte and TypeScript diagnostics.
 
 ## License
 
-[GLWTS](https://github.com/Lost-Saint/svelte-crop/blob/main/LICENSE)
+[GLWTS](https://github.com/Lost-Saint/svelte-crop/blob/main/LICENSE.md)
 
 [version-badge]: https://img.shields.io/npm/v/svelte-crop?style=flat-square
 [package]: https://www.npmjs.com/package/svelte-crop
 [downloads-badge]: https://img.shields.io/npm/dm/svelte-crop?style=flat-square
 [npmstats]: https://npm-stat.com/charts.html?package=svelte-crop
-[gzip-badge]: https://img.badgesize.io/https://unpkg.com/svelte-crop/dist/src/index.js?compression=gzip&style=flat-square
 [license-badge]: https://img.shields.io/badge/license-GLWTS-blue?style=flat-square
-[license]: https://github.com/Lost-Saint/svelte-crop/blob/main/LICENSE
+[license]: https://github.com/Lost-Saint/svelte-crop/blob/main/LICENSE.md
 [prs-badge]: https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square
 [prs]: https://github.com/Lost-Saint/svelte-crop/pulls

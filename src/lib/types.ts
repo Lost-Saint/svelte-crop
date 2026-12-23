@@ -7,7 +7,7 @@ export type CropShape = 'rect' | 'round'
  * - `contain`: the media is fully visible inside the cropper.
  * - `horizontal-cover`: the media fills the cropper width.
  * - `vertical-cover`: the media fills the cropper height.
- * - `cover`: `horizontal-cover` or `vertical-cover`, whichever keeps the media fully visible.
+ * - `cover`: `horizontal-cover` or `vertical-cover`, whichever fills the whole cropper.
  */
 export type ObjectFit = 'contain' | 'cover' | 'horizontal-cover' | 'vertical-cover'
 
