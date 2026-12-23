@@ -530,6 +530,8 @@ test.describe('new interaction and restoration features', () => {
       await expect(container).toHaveAttribute('tabindex', '0')
       await container.focus()
 
+      // The load itself emits a completion, so settle it before counting.
+      await readCropPayload(page)
       const initialCount = Number(await page.getByTestId('complete-count').textContent())
       await page.keyboard.down('ArrowRight')
       await expect(page.getByTestId('image')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 1, 0)')
