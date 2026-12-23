@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Cropper from '#lib'
 	import type { OnCropCompleteEvent } from '#lib'
+	import { asset } from '$app/paths'
 	import { page } from '$app/state'
 
 	let crop = $state({ x: 0, y: 0 })
@@ -13,7 +14,7 @@
 
 	// Derived from SvelteKit page state — reactive, SSR-safe, no window check needed.
 	// ?img=... override keeps the e2e hook; defaults to the demo image.
-	let image = $derived(page.url.searchParams.get('img') ?? '/images/dog.jpeg')
+	let image = $derived(page.url.searchParams.get('img') ?? asset('images/dog.jpeg'))
 	let video = $derived(page.url.searchParams.get('video'))
 
 	const handleCropComplete = (event: OnCropCompleteEvent): void => {

@@ -748,3 +748,124 @@ test.describe('customization', () => {
     await expectBox(page.getByTestId('cropper'), 335, 251)
   })
 })
+
+// Displayed and reported crops must agree: derive the visible area from the DOM.
+async function readDisplayedPercent(page: Page): Promise<CropArea> {
+  const media = await page.getByTestId('image').boundingBox()
+  const area = await page.getByTestId('cropper').boundingBox()
+  if (!media || !area) throw new Error('Cropper is not rendered')
+  return {
+    x: ((area.x - media.x) / media.width) * 100,
+    y: ((area.y - media.y) / media.height) * 100,
+    width: (area.width / media.width) * 100,
+    height: (area.height / media.height) * 100,
+  }
+}
+
+test.describe('props changed by the consumer', () => {
+  test('keeps the media covering the crop area when zoom is lowered', async ({ page }) => {
+    await page.goto('/e2e?zoom=3&crop=1000,600&nextZoom=1')
+    await expect(page.getByTestId('crop-data')).toBeVisible()
+    await page.getByTestId('apply-next').click()
+    await expect(page.getByTestId('zoom')).toHaveText('1')
+
+    await expect.poll(async () => (await readImageMatrix(page)).e).toBeCloseTo(193.333, 2)
+    const reported = await readCropPayload(page, 'live-crop-data')
+    expectAreaToMatch(await readDisplayedPercent(page), reported.percent, 0)
+  })
+
+  test('drags from the displayed position after zoom is lowered', async ({ page }) => {
+    await page.goto('/e2e?zoom=3&crop=1000,600&nextZoom=1')
+    await expect(page.getByTestId('crop-data')).toBeVisible()
+    await page.getByTestId('apply-next').click()
+    await expect(page.getByTestId('zoom')).toHaveText('1')
+
+    await dragImage(page, -50, 0)
+    await expect.poll(async () => (await readImageMatrix(page)).e).toBeCloseTo(143.333, 2)
+  })
+
+  test('updates and reports the crop when aspect changes', async ({ page }) => {
+    await page.goto('/e2e?aspect=1&crop=300,0&nextAspect=1.6')
+    await expect(page.getByTestId('complete-count')).toHaveText('1')
+    await page.getByTestId('apply-next').click()
+    await expect(page.getByTestId('complete-count')).toHaveText('2')
+
+    const reported = await readCropPayload(page)
+    expect(reported.pixels.width / reported.pixels.height).toBeCloseTo(1.6, 2)
+    expectAreaToMatch(await readDisplayedPercent(page), reported.percent, 0)
+  })
+
+  test('loads the new source when video changes', async ({ page }) => {
+    await page.goto('/e2e?video=1&nextVideo=/videos/sample.webm?next')
+    await expect(page.getByTestId('media-loaded-count')).toHaveText('1')
+    await page.getByTestId('apply-next').click()
+
+    await expect
+      .poll(() => page.getByTestId('video').evaluate(element => (element as HTMLVideoElement).currentSrc))
+      .toContain('sample.webm?next')
+    await expect(page.getByTestId('media-loaded-count')).toHaveText('2')
+    await expect(page.getByTestId('cropper')).toBeVisible()
+  })
+})
+
+test.describe('regressions', () => {
+  test('ignores drags with secondary mouse buttons', async ({ page }) => {
+    await page.goto('/e2e')
+    await expect(page.getByTestId('crop-data')).toBeVisible()
+    await page.mouse.move(400, 300)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(450, 300)
+    await page.mouse.up({ button: 'right' })
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await expect(page.getByTestId('image')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+  })
+
+  test('calls onMediaLoaded when media loaded while hidden becomes visible', async ({ page }) => {
+    await page.goto('/e2e?hidden=1&parentWidth=800&parentHeight=500')
+    await expect
+      .poll(() => page.getByTestId('image').evaluate(element => (element as HTMLImageElement).complete))
+      .toBe(true)
+    await expect(page.getByTestId('media-loaded-count')).toHaveText('0')
+    await page.getByTestId('toggle-visible').click()
+    await expect(page.getByTestId('cropper')).toBeVisible()
+    await expect(page.getByTestId('media-loaded-count')).toHaveText('1')
+  })
+
+  test('keeps a zoom below 1 when the container is resized', async ({ page }) => {
+    await page.goto('/e2e?zoom=0.5&parentWidth=800&parentHeight=500')
+    await expect(page.getByTestId('complete-count')).toHaveText('1')
+    await page.getByTestId('resize-parent').click()
+    await expect(page.getByTestId('complete-count')).toHaveText('2')
+    expect(Number(await page.getByTestId('zoom').textContent())).toBeCloseTo(0.5, 1)
+  })
+
+  test('measures the layout size inside a scaled parent', async ({ page }) => {
+    // Dialogs commonly mount mid scale-in; transforms never notify ResizeObserver.
+    await page.goto('/e2e?parentScale=0.5&nextParentScale=1&parentWidth=800&parentHeight=500')
+    await expect(page.getByTestId('crop-data')).toBeVisible()
+    await page.getByTestId('apply-next').click()
+    await expectBox(page.getByTestId('image'), 800, 419)
+    await expectBox(page.getByTestId('cropper'), 559, 419)
+  })
+
+  test('lets mediaProps override media defaults', async ({ page }) => {
+    await page.goto('/e2e?mediaProps=1')
+    await expect(page.getByTestId('image')).toHaveAttribute('alt', 'A dog')
+
+    await page.goto('/e2e?mediaProps=1&video=1')
+    await expect(page.getByTestId('media-loaded-count')).toHaveText('1')
+    expect(
+      await page.getByTestId('video').evaluate(element => (element as HTMLVideoElement).paused),
+    ).toBe(true)
+  })
+
+  test('does not track state used inside oncropareachange', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto('/e2e')
+    await expect(page.getByTestId('live-crop-data')).toBeVisible()
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    expect(errors).toEqual([])
+    expect(Number(await page.getByTestId('live-count').textContent())).toBeLessThan(5)
+  })
+})

@@ -45,37 +45,44 @@
 	}: Props = $props()
 
 	let mediaSize = $state.raw<MediaSize | null>(null)
-	let containerRect = $state.raw<DOMRect | null>(null)
+	let containerSize = $state.raw<Size | null>(null)
 
 	const getCropSizeFor = (
 		nextMediaSize: MediaSize,
-		nextContainerRect: DOMRect,
+		nextContainerSize: Size,
 		nextRotation = rotation,
 	): Size =>
 		cropSize ?? helpers.getCropSize(
 			nextMediaSize.width,
 			nextMediaSize.height,
-			nextContainerRect.width,
-			nextContainerRect.height,
+			nextContainerSize.width,
+			nextContainerSize.height,
 			aspect,
 			nextRotation,
 		)
 
 	// Derived from props + measured media/container sizes.
 	let cropperSize = $derived(
-		mediaSize && containerRect ? getCropSizeFor(mediaSize, containerRect) : null,
+		mediaSize && containerSize ? getCropSizeFor(mediaSize, containerSize) : null,
 	)
 	let aspectValue = $derived(cropSize ? cropSize.width / cropSize.height : aspect)
+	// Consumers can change zoom, rotation, or aspect without adjusting crop, so
+	// display, report, and interact from the restricted position.
+	let position = $derived(
+		restrictPosition && mediaSize && cropperSize
+			? helpers.restrictPosition(crop, mediaSize, cropperSize, zoom, rotation)
+			: crop,
+	)
 	let transform = $derived(
-		`translate(${crop.x}px, ${crop.y}px) rotate(${rotation}deg) scale(${zoom})`,
+		`translate(${position.x}px, ${position.y}px) rotate(${rotation}deg) scale(${zoom})`,
 	)
 	let videoSources = $derived<VideoSrc[]>(
 		video === undefined ? [] : typeof video === 'string' ? [{ src: video }] : video,
 	)
 	let resolvedObjectFit = $derived(
-		mediaSize && containerRect
+		mediaSize && containerSize
 			? helpers.resolveObjectFit(objectFit, {
-				containerAspect: containerRect.width / containerRect.height,
+				containerAspect: containerSize.width / containerSize.height,
 				mediaAspect: mediaSize.naturalWidth / mediaSize.naturalHeight,
 			})
 			: helpers.resolveObjectFit(objectFit, { containerAspect: 1, mediaAspect: 1 }),
@@ -125,38 +132,29 @@
 	let cleanDocumentListeners = (): void => {}
 	let mediaReadyForSource = false
 	let initialCropAppliedForLoad = false
-	let mediaLoadedNotified = false
-	let currentMediaSourceKey = getMediaSourceKey()
-	let lastValidAreaPercentages: CropArea | null = null
-
-	function getMediaSourceKey(): string {
-		return video !== undefined
+	// Derived so handlers don't re-serialize a large data URL on every event.
+	let mediaSourceKey = $derived(
+		video !== undefined
 			? JSON.stringify(['video', videoSources.map(({ src, type }) => [src, type])])
-			: JSON.stringify(['image', image])
-	}
+			: JSON.stringify(['image', image]),
+	)
+	let currentMediaSourceKey = untrack(() => mediaSourceKey)
+	let lastValidAreaPercentages: CropArea | null = null
 
 	const resetMediaLoad = (): void => {
 		mediaReadyForSource = false
 		initialCropAppliedForLoad = false
-		mediaLoadedNotified = false
 		mediaSize = null
 		lastValidAreaPercentages = null
 	}
 
 	const syncMediaSource = (): void => {
-		const nextKey = getMediaSourceKey()
-		if (nextKey === currentMediaSourceKey) return
-		currentMediaSourceKey = nextKey
+		if (mediaSourceKey === currentMediaSourceKey) return
+		currentMediaSourceKey = mediaSourceKey
 		resetMediaLoad()
 	}
 
-	$effect(() => {
-		const nextKey = getMediaSourceKey()
-		if (nextKey !== currentMediaSourceKey) {
-			currentMediaSourceKey = nextKey
-			resetMediaLoad()
-		}
-	})
+	$effect(syncMediaSource)
 
 	const cleanDragListeners = (): void => {
 		const cleanup = cleanDocumentListeners
@@ -253,34 +251,36 @@
 		if (mediaReadyForSource && initialCropAppliedForLoad) return
 		mediaReadyForSource = true
 		computeSizes()
-		if (!mediaLoadedNotified && mediaSize && hasPositiveSize(mediaSize)) {
-			mediaLoadedNotified = true
-			onMediaLoaded?.(mediaSize)
-		}
 	}
 
 	const computeSizes = (): void => {
 		syncMediaSource()
-		const measuredRect = containerEl?.getBoundingClientRect()
-		if (!measuredRect) return
+		if (!containerEl) return
+		// Layout size, not getBoundingClientRect: the media and crop area are laid
+		// out before ancestor transforms such as a dialog's scale-in animation.
+		const measuredSize: Size = {
+			width: containerEl.clientWidth,
+			height: containerEl.clientHeight,
+		}
 
 		const previousMediaSize = mediaSize
-		const previousCropSize = previousMediaSize && containerRect
-			? getCropSizeFor(previousMediaSize, containerRect)
+		const previousCropSize = previousMediaSize && containerSize
+			? getCropSizeFor(previousMediaSize, containerSize)
 			: null
 		const currentArea =
 			previousMediaSize && previousCropSize && hasPositiveSize(previousCropSize)
-				? getCropData()?.percent
+				// Unlimited: clamping to 100% would lose any zoom below the crop size.
+				? getCropData(false)?.percent
 				: undefined
 		if (currentArea && hasPositiveSize(currentArea)) lastValidAreaPercentages = currentArea
 		const previousArea = currentArea && hasPositiveSize(currentArea)
 			? currentArea
 			: lastValidAreaPercentages ?? undefined
-		const containerSizeChanged = !containerRect
-			|| containerRect.width !== measuredRect.width
-			|| containerRect.height !== measuredRect.height
-		if (containerSizeChanged) containerRect = measuredRect
-		if (measuredRect.width <= 0 || measuredRect.height <= 0) return
+		const containerSizeChanged = !containerSize
+			|| containerSize.width !== measuredSize.width
+			|| containerSize.height !== measuredSize.height
+		if (containerSizeChanged) containerSize = measuredSize
+		if (measuredSize.width <= 0 || measuredSize.height <= 0) return
 
 		const naturalWidth = video !== undefined
 			? (videoEl?.videoWidth ?? 0)
@@ -294,8 +294,8 @@
 		}
 
 		const renderedSize = helpers.getMediaSize(
-			measuredRect.width,
-			measuredRect.height,
+			measuredSize.width,
+			measuredSize.height,
 			naturalWidth,
 			naturalHeight,
 			objectFit,
@@ -309,7 +309,7 @@
 			naturalHeight,
 		}
 		if (!hasPositiveSize(nextMediaSize)) return
-		const nextCropSize = getCropSizeFor(nextMediaSize, measuredRect)
+		const nextCropSize = getCropSizeFor(nextMediaSize, measuredSize)
 		if (!hasPositiveSize(nextCropSize)) return
 
 		const mediaSizeChanged = !previousMediaSize
@@ -326,8 +326,10 @@
 		if (mediaReadyForSource && !initialCropAppliedForLoad) {
 			applyInitialCrop(nextMediaSize, nextCropSize)
 			initialCropAppliedForLoad = true
-			lastValidAreaPercentages = getCropData()?.percent ?? null
+			lastValidAreaPercentages = getCropData(false)?.percent ?? null
 			emitCropComplete()
+			// Notified here because media can load while its container is hidden.
+			onMediaLoaded?.(nextMediaSize)
 			return
 		}
 
@@ -358,6 +360,16 @@
 	$effect(() => {
 		void objectFit
 		untrack(computeSizes)
+	})
+
+	// Interactions report their own completion, but these only change from outside.
+	$effect(() => {
+		void aspectValue
+		void cropSize?.width
+		void cropSize?.height
+		untrack(() => {
+			if (initialCropAppliedForLoad) scheduleDebouncedCropComplete()
+		})
 	})
 
 	const getMousePoint = (e: MouseEvent): { x: number; y: number } => ({
@@ -391,6 +403,8 @@
 	}
 
 	const onMouseDown = (e: MouseEvent): void => {
+		// A context menu can swallow the mouseup and leave the drag stuck.
+		if (e.button !== 0) return
 		computeSizes()
 		e.preventDefault()
 		listenForDragEvents([
@@ -460,7 +474,7 @@
 
 	const onDragStart = ({ x, y }: { x: number; y: number }): void => {
 		dragStartPosition = { x, y }
-		dragStartCrop = { x: crop.x, y: crop.y }
+		dragStartCrop = { x: position.x, y: position.y }
 	}
 
 	const onDrag = ({ x, y }: { x: number; y: number }): void => {
@@ -551,8 +565,8 @@
 			}
 			if (mediaSize && cropperSize && (centerOffset.x !== 0 || centerOffset.y !== 0)) {
 				const requestedPosition = {
-					x: crop.x + centerOffset.x,
-					y: crop.y + centerOffset.y,
+					x: position.x + centerOffset.x,
+					y: position.y + centerOffset.y,
 				}
 				crop = restrictPosition
 					? helpers.restrictPosition(
@@ -619,7 +633,10 @@
 	}
 
 	const getPointOnImage = ({ x, y }: { x: number; y: number }): { x: number; y: number } =>
-		helpers.rotatePoint({ x: (x + crop.x) / zoom, y: (y + crop.y) / zoom }, -rotation)
+		helpers.rotatePoint(
+			{ x: (x + position.x) / zoom, y: (y + position.y) / zoom },
+			-rotation,
+		)
 
 	const setNewTransform = (
 		newZoom: number,
@@ -632,8 +649,8 @@
 		if (!zoomPoint) return
 		const zoomTarget = imagePoint ?? getPointOnImage(zoomPoint)
 		const nextZoom = Math.min(maxZoom, Math.max(newZoom, minZoom))
-		const nextCropSize = containerRect
-			? getCropSizeFor(mediaSize, containerRect, newRotation)
+		const nextCropSize = containerSize
+			? getCropSizeFor(mediaSize, containerSize, newRotation)
 			: cropperSize
 		if (!hasPositiveSize(nextCropSize)) return
 
@@ -687,13 +704,13 @@
 
 		const step = keyboardStep * (e.shiftKey ? 0.2 : 1)
 		const requestedPosition = {
-			x: crop.x + delta.x * step,
-			y: crop.y + delta.y * step,
+			x: position.x + delta.x * step,
+			y: position.y + delta.y * step,
 		}
 		const nextCrop = restrictPosition
 			? helpers.restrictPosition(requestedPosition, mediaSize, cropperSize, zoom, rotation)
 			: requestedPosition
-		if (nextCrop.x === crop.x && nextCrop.y === crop.y) return
+		if (nextCrop.x === position.x && nextCrop.y === position.y) return
 		crop = nextCrop
 		keyboardInteractionChanged = true
 	}
@@ -778,7 +795,7 @@
 		emitCropComplete()
 	}
 
-	const getCropData = (): OnCropCompleteEvent | null => {
+	const getCropData = (limitToMedia = restrictPosition): OnCropCompleteEvent | null => {
 		if (
 			!mediaSize
 			|| !initialCropAppliedForLoad
@@ -786,10 +803,6 @@
 			|| !cropperSize
 			|| !hasPositiveSize(cropperSize)
 		) return null
-		// this is to ensure the crop is correctly restricted after a zoom back (https://github.com/ricardo-ch/svelte-easy-crop/issues/6)
-		const position = restrictPosition
-			? helpers.restrictPosition(crop, mediaSize, cropperSize, zoom, rotation)
-			: crop
 		const { croppedAreaPercentages, croppedAreaPixels } = helpers.computeCroppedArea(
 			position,
 			mediaSize,
@@ -797,7 +810,7 @@
 			aspectValue,
 			zoom,
 			rotation,
-			restrictPosition,
+			limitToMedia,
 		)
 
 		return {
@@ -814,7 +827,8 @@
 	// Live updates follow every change to crop, zoom, rotation, or measured size.
 	$effect(() => {
 		const cropData = getCropData()
-		if (cropData) oncropareachange?.(cropData)
+		// Untracked: state the callback touches must not re-run this effect.
+		if (cropData) untrack(() => oncropareachange?.(cropData))
 	})
 
 	// Cached images and videos can finish loading before their load handler is attached.
@@ -867,35 +881,38 @@
 	data-testid="container"
 >
 	{#if video !== undefined}
-		<video
-			{...mediaProps}
-			bind:this={videoEl}
-			class={[mediaProps.class, 'svelte-crop-video', objectFitClass, classes.mediaClassName]}
-			data-testid="video"
-			autoplay
-			playsinline
-			loop
-			muted
-			controls={false}
-			preload="metadata"
-			onloadstart={onMediaLoadStart}
-			onloadedmetadata={onMediaLoad}
-			style:transform={transform}
-			crossorigin={crossOrigin}
-		>
-			{#each videoSources as source (source.src)}
-				<source src={source.src} type={source.type} />
-			{/each}
-		</video>
+		<!-- Browsers ignore <source> changes on a loaded video, so recreate it. -->
+		{#key mediaSourceKey}
+			<video
+				autoplay
+				playsinline
+				loop
+				muted
+				controls={false}
+				preload="metadata"
+				{...mediaProps}
+				bind:this={videoEl}
+				class={[mediaProps.class, 'svelte-crop-video', objectFitClass, classes.mediaClassName]}
+				data-testid="video"
+				onloadstart={onMediaLoadStart}
+				onloadedmetadata={onMediaLoad}
+				style:transform={transform}
+				crossorigin={crossOrigin}
+			>
+				{#each videoSources as source (source.src)}
+					<source src={source.src} type={source.type} />
+				{/each}
+			</video>
+		{/key}
 	{:else}
 		<img
+			alt=""
 			{...mediaProps}
 			bind:this={imgEl}
 			class={[mediaProps.class, 'svelte-crop-image', objectFitClass, classes.mediaClassName]}
 			data-testid="image"
 			src={image}
 			onload={onMediaLoad}
-			alt=""
 			style:transform={transform}
 			crossorigin={crossOrigin}
 		/>
