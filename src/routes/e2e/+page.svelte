@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Cropper from '#lib'
 	import type { CropArea, CropperClasses, CropperOptions, OnCropCompleteEvent, Point } from '#lib'
+	import { asset } from '$app/paths'
 	import { page } from '$app/state'
 
 	const params = page.url.searchParams
@@ -60,7 +61,9 @@
 		...(initialPixels ? { initialCroppedAreaPixels: initialPixels } : {}),
 		...(keyboardStep === undefined ? {} : { keyboardStep }),
 		...(objectFit === undefined ? {} : { objectFit }),
-		...(params.get('mediaProps') === '1' ? { mediaProps: { draggable: false } } : {}),
+		...(params.get('mediaProps') === '1'
+			? { mediaProps: { draggable: false, alt: 'A dog', autoplay: false } }
+			: {}),
 		...(classes === undefined ? {} : { classes }),
 		...(roundCropAreaPixels ? { roundCropAreaPixels: true } : {}),
 		...(params.get('zoomWithScroll') === '0' ? { zoomWithScroll: false } : {}),
@@ -78,8 +81,13 @@
 	let parentWidth = $state(parseNumber(params.get('parentWidth')) ?? 1280)
 	let parentHeight = $state(parseNumber(params.get('parentHeight')) ?? 720)
 
+	let aspect = $state(parseNumber(params.get('aspect')))
+	let parentScale = $state(parseNumber(params.get('parentScale')) ?? 1)
+	let liveCount = $state(0)
+
 	const hasVideo = params.get('video') === '1'
-	const image = params.get('img') ?? '/images/dog.jpeg'
+	let video = $state(asset('videos/sample.webm'))
+	const image = params.get('img') ?? asset('images/dog.jpeg')
 
 	const handleCropComplete = (event: OnCropCompleteEvent): void => {
 		lastCrop = event
@@ -88,6 +96,8 @@
 
 	const handleCropAreaChange = (event: OnCropCompleteEvent): void => {
 		liveCrop = event
+		// Reads and writes consumer state on purpose: the cropper must not track it.
+		liveCount += 1
 	}
 
 	const handleMediaLoaded = (mediaSize: { width: number; height: number }): void => {
@@ -99,6 +109,14 @@
 		parentWidth -= 100
 		parentHeight -= 60
 	}
+
+	// Changes props from the outside, the way consumer controls do.
+	const applyNext = (): void => {
+		aspect = parseNumber(params.get('nextAspect')) ?? aspect
+		zoom = parseNumber(params.get('nextZoom')) ?? zoom
+		video = params.get('nextVideo') ?? video
+		parentScale = parseNumber(params.get('nextParentScale')) ?? parentScale
+	}
 </script>
 
 <div
@@ -107,10 +125,12 @@
 	style:width={`${parentWidth}px`}
 	style:height={`${parentHeight}px`}
 	style:display={visible ? 'block' : 'none'}
+	style:transform={parentScale === 1 ? undefined : `scale(${parentScale})`}
 >
 	{#if hasVideo}
 		<Cropper
-			video="/videos/sample.webm"
+			{video}
+			{aspect}
 			{...cropperOptions}
 			bind:crop
 			bind:zoom
@@ -122,6 +142,7 @@
 	{:else}
 		<Cropper
 			{image}
+			{aspect}
 			{...cropperOptions}
 			bind:crop
 			bind:zoom
@@ -138,6 +159,7 @@
 	<button data-testid="toggle-visible" onclick={() => (visible = !visible)}>
 		{visible ? 'Hide parent' : 'Show parent'}
 	</button>
+	<button data-testid="apply-next" onclick={applyNext}>Apply next props</button>
 </div>
 
 <output data-testid="rotation">{rotation}</output>
@@ -148,6 +170,7 @@
 	<output data-testid="media-size">{JSON.stringify(loadedMediaSize)}</output>
 {/if}
 <output data-testid="media-loaded-count">{loadedCount}</output>
+<output data-testid="live-count">{liveCount}</output>
 
 {#if lastCrop}
 	<pre data-testid="crop-data">{JSON.stringify(lastCrop)}</pre>
@@ -207,6 +230,10 @@ pre {
 
 [data-testid="media-loaded-count"] {
 	top: 8rem;
+}
+
+[data-testid="live-count"] {
+	top: 9.5rem;
 }
 
 pre {
