@@ -38,3 +38,11 @@ To install the project you need to have `bun` and `node`
 ## Submitting a Pull Request
 
 Please go through existing issues and pull requests to check if somebody else is already working on it.
+
+If your change affects users of the package, run `bun run changeset`, pick a bump type, describe the change, and commit the generated file.
+
+## Releasing
+
+1. Merge pull requests that contain changesets into `main`.
+2. The Release workflow opens or updates a "Version Packages" pull request with the version bump and changelog.
+3. Merge that pull request to publish to npm and create the GitHub release.
